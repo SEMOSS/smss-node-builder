@@ -116,3 +116,23 @@ docker run --rm smss-node-builder:security-review sh -c \
 Run the upload smoke flow against this image and scan its final filesystem for
 both amd64 and arm64. Verify the deployed digest after rollout; publishing a new
 `latest` tag does not update existing pods.
+
+## December 10, 2026 scan follow-up
+
+Findings from the Prisma scan of `quay.io/semoss/smss-node-builder:latest` (38 alerts).
+
+| Component | Scanned version | Change |
+| --- | --- | --- |
+| OpenSSL | 3.5.9-r0 | Require openssl, libssl3, libcrypto3 >= 3.5.10-r0 (Alpine 3.24) |
+| body-parser | 1.20.8 | Override to 1.20.9 |
+| npm | 11.21.0 | 11.21.3 (bundles undici 6.29.1) |
+| pnpm | 11.28.5 | 11.29.0 (bundles undici 7.30.2) |
+| pnpm's tar | 7.5.22 | Replaced with tar 8.1.7 (pack and install checked) |
+| npm's tar | 7.5.22 | Replaced with 7.5.24 |
+
+**Residual:** tar 8 is a rewrite onto web streams and breaks npm (`tar.c(...).on is not a
+function`), so npm stays on tar 7. Most tar advisories are only fixed in 8.x, so scanners
+will keep reporting npm's tar until upstream npm adopts tar 8. If uploaded apps never call
+npm or npx, removing npm from the image clears them.
+
+The image is rebuilt weekly by the workflow schedule so base-image fixes land without a push.

@@ -4,6 +4,10 @@ on:
   push:
     branches:
       - main
+  # Weekly rebuild picks up base-image and apk fixes with no code change.
+  schedule:
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
 
 permissions:
   contents: read
