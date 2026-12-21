@@ -95,7 +95,7 @@ jobs:
         id: tags
         shell: bash
         run: |
-          date_tag=$(date -u +'%Y-%m-%d-%H%M')
+          date_tag=$(date -u +'%Y-%m-%d')
           tags=( "-t" "${IMAGE}:${date_tag}" "-t" "${IMAGE}:latest" )
           echo "args=${tags[*]}" >> "$GITHUB_OUTPUT"
           echo "date_tag=${date_tag}" >> "$GITHUB_OUTPUT"
