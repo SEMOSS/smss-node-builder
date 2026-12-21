@@ -4,9 +4,11 @@ on:
   push:
     branches:
       - main
+    tags:
+      - "v*.*.*"
   # Weekly rebuild picks up base-image and apk fixes with no code change.
   schedule:
-    - cron: '0 6 * * 1'
+    - cron: "0 6 * * 1"
   workflow_dispatch:
 
 permissions:
@@ -23,15 +25,11 @@ jobs:
         include:
           - platform: linux/amd64
             arch: amd64
-            runner_prefix: codebuild-semoss-github-runner
-            container: quay.io/semoss/test-quay:ubuntu-dind
+            runner: ubuntu-24.04
           - platform: linux/arm64
             arch: arm64
-            runner_prefix: codebuild-semoss-github-runner-arm64
-            container: quay.io/semoss/test-quay:ubuntu-dind-arm64
-    runs-on: ${{ matrix.runner_prefix }}-${{ github.run_id }}-${{ github.run_attempt }}
-    container:
-      image: ${{ matrix.container }}
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -97,7 +95,7 @@ jobs:
         id: tags
         shell: bash
         run: |
-          date_tag=$(date -u +'%Y-%m-%d')
+          date_tag=$(date -u +'%Y-%m-%d-%H%M')
           tags=( "-t" "${IMAGE}:${date_tag}" "-t" "${IMAGE}:latest" )
           echo "args=${tags[*]}" >> "$GITHUB_OUTPUT"
           echo "date_tag=${date_tag}" >> "$GITHUB_OUTPUT"
