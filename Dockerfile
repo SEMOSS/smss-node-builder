@@ -1,4 +1,4 @@
-FROM public.ecr.aws/docker/library/node:24-alpine3.24
+FROM public.ecr.aws/docker/library/node:24-alpine3.25
 
 # Keep npm/npx for uploaded app scripts, and install pnpm directly for the
 # non-root builder. npm and pnpm still bundle flagged dependency versions

@@ -22,7 +22,7 @@ POST /build  ──►  extract zip  ──►  pnpm build  ──►  zip porta
 | File | Purpose |
 |---|---|
 | `server.js` | Express server — the entire service |
-| `Dockerfile` | node:20-alpine image with pnpm + zip/unzip |
+| `Dockerfile` | node:24-alpine3.25 image with pnpm, npm + zip/unzip |
 | `k8s-manifests.yaml` | Namespace, Deployment, Service, HPA |
 | `build-client.sh` | Shell script to call the service from the CLI |
 

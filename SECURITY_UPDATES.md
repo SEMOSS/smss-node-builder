@@ -24,13 +24,13 @@ Express stays on major version 4, updated to 4.22.3. The service dependencies
 are resolved in the regenerated frozen lockfile. Transitive overrides live in
 `pnpm-workspace.yaml`, which is also copied into the image before installation.
 
-The AWS ECR Node base uses `24-alpine3.24`. CI pulls the base and disables the
+The AWS ECR Node base uses `24-alpine3.25`. CI pulls the base and disables the
 build cache so package upgrades are performed on every image build. The minimum
 OpenSSL versions make the build fail if the required patches are unavailable.
 
 ## Package manager compatibility
 
-pnpm and npm 11.21.0 are installed globally, accessible to the existing non-root
+pnpm 11.29.0 and npm 11.21.3 are installed globally, accessible to the existing non-root
 `builder` user. npm/npx remain available for scripts inside uploaded apps.
 Corepack and its root download cache are removed.
 `PNPM_CONFIG_PM_ON_FAIL=ignore` keeps ordinary project package-manager pins from
