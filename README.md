@@ -11,9 +11,15 @@ curl -F "source=@client.zip" http://build-service/build --output portals.zip
 ```
 
 1. Upload a zip containing the SEMOSS `client/` folder
-2. The service runs `pnpm install && pnpm build` inside it
-3. Vite outputs the compiled app to `portals/` (configured in the SEMOSS template)
-4. The `portals/` directory is zipped and returned in the same response
+2. The service copies any `pnpm.overrides` from the project's root `package.json`
+   into its `pnpm-workspace.yaml`, the file pnpm 11 reads them from, unless that
+   file sets `overrides` of its own
+3. The service runs `pnpm install --no-frozen-lockfile && pnpm build` inside it
+4. Vite outputs the compiled app to `portals/` (configured in the SEMOSS template)
+5. The `portals/` directory is zipped and returned in the same response
+
+The project's root is the nearest folder at or above the build folder that holds
+`pnpm-workspace.yaml`, or the build folder itself when there is none.
 
 ## Quick start
 
@@ -65,17 +71,30 @@ Runs a SEMOSS client build synchronously and returns the compiled output as a zi
 
 | Param | Default | Description |
 |---|---|---|
-| `buildCmd` | `pnpm install && pnpm build` | Shell command to run inside `client/` |
-| `outDir` | `portals` | Output directory to zip and return |
+| `buildCmd` | `pnpm install --no-frozen-lockfile && pnpm build` | Shell command to run inside `client/` |
+| `outDir` | `portals` | Output folder to zip and return, looked for beside the folder the build runs in |
 
 **Error response**
 
 ```json
 {
   "error": "Build exited with code 1",
-  "logs": "... full build output ..."
+  "logs": "... build output ..."
 }
 ```
+
+`logs` holds the newest 2 MB of the build's output. `error` names how the build
+ended:
+
+| `error` | Meaning |
+|---|---|
+| `Build exited with code N` | The build command failed |
+| `Build timed out after Nms` | The build ran past `BUILD_TIMEOUT_MS` |
+| `Build was stopped by signal SIGABRT` | A Node process reached its heap cap (`BUILD_MEMORY_LIMIT_MB`) |
+| `Build stopped: the build service was low on memory ...` | The memory check stopped this build (see [Limits and isolation](#limits-and-isolation)) |
+
+A bad upload or `outDir` gets HTTP 400, a pod at capacity HTTP 503, and a failed
+build HTTP 500.
 
 ### `GET /health`
 
@@ -91,9 +110,9 @@ Readiness probe. Returns 200 when the pod has capacity, 503 when saturated.
 
 ## Zip layout
 
-The service accepts two layouts:
+The service accepts two layouts and detects which one it got:
 
-**Layout A — project root wrapped (preferred)**
+**Layout A - the `client/` folder**
 ```
 client/
   package.json
@@ -101,47 +120,75 @@ client/
   src/
 ```
 
-**Layout B — client contents at zip root (auto-detected)**
+**Layout B - the contents of the `client/` folder (what SEMOSS sends)**
 ```
 package.json
 vite.config.ts
 src/
 ```
 
-Both layouts produce `portals/` as output, matching the SEMOSS template's
-Vite config (`outDir: "../../portals"` relative to the `src/` root).
+In both, the build writes `portals/` beside the folder it runs in, as the SEMOSS
+template's Vite config does (`outDir: "../portals"`), and the service returns
+that folder.
 
 ## Configuration
 
-Set via environment variables or the Kubernetes ConfigMap.
+Set via environment variables.
 
 | Variable | Default | Description |
 |---|---|---|
 | `PORT` | `3000` | Server port |
 | `MAX_CONCURRENT_BUILDS` | `3` | Concurrent builds per pod (503 above this) |
-| `BUILD_MEMORY_LIMIT_MB` | `512` | Memory cap via `ulimit -v` + `NODE_OPTIONS` |
+| `BUILD_MEMORY_LIMIT_MB` | `1024` | Heap cap for each Node process in a build (`NODE_OPTIONS=--max-old-space-size`) |
 | `BUILD_TIMEOUT_MS` | `300000` | Kill build after 5 minutes |
+| `MEMORY_GUARD_PERCENT` | `90` | Share of the container's memory limit at which the build using the most memory is stopped; `0` turns the check off |
 | `MAX_UPLOAD_MB` | `100` | Max upload size |
 | `WORK_DIR` | `/tmp/builds` | Temp directory for builds |
+| `UPLOADS_DIR` | `/tmp/uploads` | Where uploaded zips wait until they are extracted |
+
+## Limits and isolation
+
+A build runs the uploaded project's own scripts, so the service keeps each build
+to itself and bounds what it can use:
+
+- **Own folders.** Each build gets its own folder under `WORK_DIR` holding the
+  sources, the pnpm store, the pnpm and npm caches and the build's home folder
+  (`HOME`). The folder is deleted when the build ends, so nothing a build
+  downloads or saves reaches another build. At startup the service clears any
+  build folders and uploads a stopped container left behind.
+- **Time.** A build still running after `BUILD_TIMEOUT_MS` is stopped. Each build
+  runs in its own process group, and the whole group is stopped when the build
+  ends or times out, so nothing a build starts keeps running after it.
+- **Memory.** `BUILD_MEMORY_LIMIT_MB` caps the heap of each Node process. The
+  memory check covers the build as a whole: when the container's memory use
+  reaches `MEMORY_GUARD_PERCENT` of its memory limit, the service stops the build
+  using the most memory and says so in that build's error. The service and the
+  other builds keep running. The check reads the limit and the use from cgroup
+  v2 and is active whenever the container has a memory limit.
+- **Output.** The newest 2 MB of a build's output are kept for the error
+  response.
+- **Image.** The service runs as the non-root user `builder` (uid `1001`, group
+  `0`). The service's own code in `/app` is owned by root, so builds can read it
+  but not change it. No program in the image has a setuid or setgid bit. `tini`
+  runs as process 1, passes stop signals to the service and clears finished
+  processes. On `SIGTERM` the service takes no new requests and lets running
+  builds finish.
+- **Logs.** The diagnostics the service prints before each build list `.npmrc`
+  settings by name only and mask credentials inside registry URLs.
 
 ## Kubernetes deployment
 
-```bash
-kubectl apply -f k8s-manifests.yaml
-```
+The Kubernetes manifests live in
+[SEMOSS-deployment](https://github.com/SEMOSS/SEMOSS-deployment), under
+`optional-services/semoss-maintained/node-builder/`.
 
-The deployment uses `quay.io/semoss/smss-node-builder:latest`.
-
-The manifest includes:
-
-- **Namespace** — `build-system`
-- **Deployment** — 3 replicas, spread across nodes, non-root container
-- **Service** — ClusterIP on port 80
-- **HPA** — scales 2–10 pods at 70% CPU / 75% memory
-
-Each pod handles up to 3 concurrent builds. The readiness probe removes saturated
-pods from rotation automatically, so callers receive a 503 from the load balancer
-and can retry on another pod rather than queueing behind a slow build.
+The image runs as the non-root user `builder`, uid `1001` in group `0`, the
+same ids as the SEMOSS images. Each pod
+runs up to `MAX_CONCURRENT_BUILDS` builds. `/ready` answers 503 while a pod is
+at capacity, so a readiness probe on it takes a saturated pod out of rotation
+instead of queueing requests behind a slow build. The service writes only to
+`WORK_DIR` and `UPLOADS_DIR`, so those two volumes are all the writable storage
+a pod needs.
 
 ## `build-client.sh`
 
@@ -156,7 +203,7 @@ Usage: ./build-client.sh <source-dir> <build-service-url> [outDir] [buildCmd]
 ./build-client.sh ./client http://build-service
 
 # Override output dir and build command
-./build-client.sh ./client http://build-service portals "pnpm install && pnpm build --mode production"
+./build-client.sh ./client http://build-service portals "pnpm install --no-frozen-lockfile && pnpm build --mode production"
 ```
 
 Output is extracted to `./dist-output/`.

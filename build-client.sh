@@ -14,7 +14,7 @@ fi
 SOURCE_DIR="$1"
 SERVICE_URL="${2%/}"
 OUT_DIR="${3:-portals}"
-BUILD_CMD="${4:-pnpm install && pnpm build}"
+BUILD_CMD="${4:-pnpm install --no-frozen-lockfile && pnpm build}"
 
 if [[ ! -d "$SOURCE_DIR" ]]; then
   echo "Error: source directory '$SOURCE_DIR' does not exist" >&2

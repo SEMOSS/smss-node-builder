@@ -34,9 +34,10 @@ ENV PNPM_CONFIG_DANGEROUSLY_ALLOW_ALL_BUILDS=true \
     PNPM_CONFIG_MINIMUM_RELEASE_AGE=0 \
     PNPM_CONFIG_PM_ON_FAIL=ignore
 
-# Install required system utilities
+# Install required system utilities. tini runs as process 1: it passes stop
+# signals on to the service and clears away processes that builds leave behind.
 RUN apk upgrade --no-cache \
-    && apk add --no-cache zip unzip bash \
+    && apk add --no-cache zip unzip bash tini \
         'openssl>=3.5.10-r0' 'libssl3>=3.5.10-r0' 'libcrypto3>=3.5.10-r0'
 
 WORKDIR /app
@@ -48,15 +49,23 @@ RUN pnpm install --frozen-lockfile
 # Copy application source
 COPY server.js ./
 
+# No program in the image keeps a setuid or setgid bit, so none runs with more
+# rights than the user who starts it
+RUN find / -xdev -type f -perm /6000 -exec chmod a-s {} +
+
 # Create required runtime directories
 RUN mkdir -p /tmp/builds /tmp/uploads
 
-# Create non-root user and set ownership
-RUN addgroup -S builder && adduser -S builder -G builder \
-    && chown -R builder:builder /tmp/builds /tmp/uploads /app
+# Create the non-root user, uid 1001 in group 0 as in the SEMOSS images. It
+# owns only the two runtime folders; /app stays owned by root, so a build
+# cannot change the service's own code. USER names the uid as a number so
+# Kubernetes runAsNonRoot can verify it.
+RUN adduser -S -u 1001 -G root -h /home/builder builder \
+    && chown -R 1001:0 /tmp/builds /tmp/uploads
 
-USER builder
+USER 1001
 
 EXPOSE 3000
 
+ENTRYPOINT ["/sbin/tini", "--"]
 CMD ["node", "server.js"]
