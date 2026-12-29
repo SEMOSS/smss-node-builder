@@ -1,0 +1,133 @@
+{
+  $schema: "https://docs.renovatebot.com/renovate-schema.json",
+  extends: ["config:recommended"],
+  enabledManagers: ["dockerfile", "npm", "github-actions", "custom.regex"],
+  // This preset would offer only new Node versions. The Node image rule below offers new Alpine versions too.
+  ignorePresets: ["workarounds:nodeDockerVersioning"],
+
+  // One batch a week, at most 100 open PRs. An hourly limit of 0 lets the whole batch open together.
+  timezone: "America/New_York",
+  schedule: ["before 8am on monday"],
+  prConcurrentLimit: 100,
+  prHourlyLimit: 0,
+
+  // Wait a week after a release, so a bad or hijacked version is usually pulled before it is proposed.
+  // Security fixes skip this wait and the schedule.
+  minimumReleaseAge: "7 days",
+  // Gives pnpm and npm the same wait. They pick the versions inside a range by themselves, so they could take a newer one.
+  minimumReleaseAgePackageManagerSync: true,
+  vulnerabilityAlerts: { labels: ["security"] },
+
+  // Refreshes both lock files within the ranges the package.json files allow. This is how fixes reach the packages
+  // that our packages bring in.
+  lockFileMaintenance: {
+    enabled: true,
+    schedule: ["before 8am on monday"],
+  },
+
+  // Shown in every PR
+  prBodyNotes: ["Merging publishes the image as `latest`, so merge only when both `Check image` checks are green. They build the image and try it out."],
+
+  customManagers: [
+    {
+      description: "npm and pnpm that the image installs, and the same versions in the README",
+      customType: "regex",
+      managerFilePatterns: ["/^Dockerfile$/", "/^README\\.md$/"],
+      matchStrings: ["\\b(?<depName>p?npm)[@ ](?<currentValue>\\d+\\.\\d+\\.\\d+)"],
+      datasourceTemplate: "npm",
+    },
+    {
+      description: "The Ubuntu version of the build machines",
+      customType: "regex",
+      managerFilePatterns: ["/^\\.github/workflows/.+\\.ya?ml$/"],
+      matchStrings: ["runner: (?<depName>ubuntu)-(?<currentValue>\\d+\\.\\d+)"],
+      datasourceTemplate: "github-runners",
+      versioningTemplate: "docker",
+    },
+  ],
+
+  // Later rules win over earlier ones.
+  packageRules: [
+    {
+      description: "Major versions wait on the dashboard until someone ticks them",
+      matchUpdateTypes: ["major"],
+      dependencyDashboardApproval: true,
+    },
+    {
+      matchDatasources: ["github-tags", "github-runners"],
+      groupName: "github actions",
+    },
+
+    // The base image
+    {
+      description: "The tag names a Node line and an Alpine version. A new Node line counts as major, a new Alpine version as minor. Rebuilding the image picks up the patches of both",
+      matchPackageNames: ["public.ecr.aws/docker/library/node"],
+      versioning: "regex:^(?<major>\\d+)-alpine3\\.(?<minor>\\d+)$",
+      prBodyNotes: ["README.md and AGENTS.md name the Node and Alpine versions too."],
+    },
+    {
+      description: "This registry gives no release dates, so the waiting period would never end",
+      matchPackageNames: ["public.ecr.aws/**"],
+      minimumReleaseAge: null,
+    },
+
+    // The package managers in the image
+    {
+      matchPackageNames: ["pnpm"],
+      groupName: "pnpm",
+      prBodyNotes: [
+        "SECURITY_UPDATES.md names the pnpm version too.",
+        "The image build stops if this pnpm bundles a package below the versions in scripts/verify-toolchain.mjs.",
+      ],
+    },
+    {
+      matchPackageNames: ["npm"],
+      groupName: "npm",
+      prBodyNotes: [
+        "SECURITY_UPDATES.md names the npm version too.",
+        "The image build stops if this npm bundles a package below the versions in scripts/verify-toolchain.mjs.",
+        "Check what this npm bundles. The replacement of a package in npm-security can go once npm brings a good version itself.",
+      ],
+    },
+
+    {
+      description: "server.js copies each project's overrides to the file where pnpm 11 reads them",
+      matchPackageNames: ["pnpm"],
+      matchUpdateTypes: ["major"],
+      prBodyNotes: ["Check that this pnpm still reads overrides from pnpm-workspace.yaml (`copyPackageJsonOverrides` in server.js) and still knows the PNPM_CONFIG settings in the Dockerfile."],
+    },
+
+    // npm-security: packages that replace the copies bundled inside npm and pnpm
+    {
+      matchFileNames: ["npm-security/package.json"],
+      matchUpdateTypes: ["minor", "patch"],
+      groupName: "packages bundled in npm and pnpm",
+    },
+    {
+      matchFileNames: ["npm-security/package.json"],
+      prBodyNotes: [
+        "The Dockerfile copies these packages one by one. If this version needs another package, add a copy of that one.",
+        "A new major version of tar needs its own minimum in scripts/verify-toolchain.mjs.",
+      ],
+    },
+    {
+      description: "npm needs the tar 7 API. Only pnpm works with tar 8, and it gets that from the `tar` entry",
+      matchFileNames: ["npm-security/package.json"],
+      matchDepNames: ["tar7"],
+      allowedVersions: "<8",
+    },
+
+    // The service itself
+    {
+      matchFileNames: ["package.json", "pnpm-workspace.yaml"],
+      matchDepTypes: ["dependencies", "pnpm-workspace.overrides"],
+      matchUpdateTypes: ["minor", "patch"],
+      groupName: "service packages",
+    },
+    {
+      description: "An override like `lodash@4` is for that major version only, so its value stays inside it",
+      matchDepTypes: ["pnpm-workspace.overrides"],
+      allowedVersions: "/^{{major}}\\./",
+    },
+  ],
+}
