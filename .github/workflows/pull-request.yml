@@ -1,0 +1,80 @@
+name: Check pull request
+
+# Builds the image and tries it out, without publishing it. No step uses a
+# secret, so this also works for pull requests from forks.
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: smss-node-builder:pull-request
+
+jobs:
+  check:
+    name: Check image (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux/amd64
+            arch: amd64
+            runner: ubuntu-24.04
+          - platform: linux/arm64
+            arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      # Same options as the publishing build in docker-build.yml. `load` keeps
+      # the image on this machine, where the next steps start it.
+      - name: Build image (${{ matrix.platform }})
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          platforms: ${{ matrix.platform }}
+          pull: true
+          no-cache: true
+          load: true
+          tags: ${{ env.IMAGE }}
+
+      - name: Start container
+        run: docker run --detach --name service --publish 3000:3000 "$IMAGE"
+
+      # Tries every 2 seconds, for about a minute
+      - name: Wait for /health
+        run: |
+          curl --fail --silent --show-error --max-time 10 \
+            --retry 30 --retry-delay 2 --retry-all-errors \
+            http://localhost:3000/health
+
+      # pnpm installs one package, then `npm pack` writes the output. That
+      # command loads every package the Dockerfile replaces inside npm.
+      - name: Build a small app through POST /build
+        run: |
+          mkdir small-app
+          cd small-app
+          cat > package.json <<'JSON'
+          {
+            "name": "small-app",
+            "version": "1.0.0",
+            "dependencies": { "is-number": "7.0.0" },
+            "scripts": { "build": "mkdir -p ../portals && npm pack --pack-destination ../portals" }
+          }
+          JSON
+          zip client.zip package.json
+          curl --fail --silent --show-error --max-time 300 \
+            --form "source=@client.zip" --output portals.zip \
+            http://localhost:3000/build
+          unzip -p portals.zip small-app-1.0.0.tgz | tar -tzf -
+
+      - name: Show the container's log
+        if: failure()
+        run: docker logs service

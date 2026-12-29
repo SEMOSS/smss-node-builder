@@ -21,11 +21,14 @@ if [[ ! -d "$SOURCE_DIR" ]]; then
   exit 1
 fi
 
-TMP_ZIP="$(mktemp /tmp/build-upload-XXXXXX.zip)"
-TMP_DOWNLOAD="$(mktemp /tmp/build-output-XXXXXX.zip)"
+# zip creates the upload file itself: it cannot add to an empty file, so only
+# the folder is made here
+TMP_DIR="$(mktemp -d)"
+TMP_ZIP="$TMP_DIR/upload.zip"
+TMP_DOWNLOAD="$TMP_DIR/output.zip"
 
 cleanup() {
-  rm -f "$TMP_ZIP" "$TMP_DOWNLOAD"
+  rm -rf "$TMP_DIR"
 }
 trap cleanup EXIT
 
