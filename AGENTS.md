@@ -19,6 +19,9 @@ POST /build  ──►  extract zip  ──►  pnpm build  ──►  zip porta
   build's `HOME` are inside it, so nothing a build downloads or saves outlives
   the build. At startup the service clears build folders and uploads left by a
   stopped container
+- **Files and folders only** - `extractUpload` in `server.js` unpacks the
+  upload. It refuses symbolic links, and the zip reader (yauzl) refuses names
+  that lead out of the build's folder
 - **Capacity-limited** - `MAX_CONCURRENT_BUILDS` (default 3) guards each pod
 - **Bounded builds** - `runCommand` in `server.js` runs each build in its own
   process group, stops the whole group at `BUILD_TIMEOUT_MS` and when the build

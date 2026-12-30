@@ -75,6 +75,18 @@ jobs:
             http://localhost:3000/build
           unzip -p portals.zip small-app-1.0.0.tgz | tar -tzf -
 
+      # `zip -y` stores the link itself instead of the file it points to
+      - name: Refuse a zip with a symbolic link
+        run: |
+          cd small-app
+          ln -s /etc/passwd link
+          zip -y link.zip package.json link
+          status=$(curl --silent --show-error --max-time 60 \
+            --form "source=@link.zip" --output answer.json \
+            --write-out '%{http_code}' http://localhost:3000/build)
+          cat answer.json
+          [ "$status" = 400 ]
+
       - name: Show the container's log
         if: failure()
         run: docker logs service

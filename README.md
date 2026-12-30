@@ -127,6 +127,10 @@ vite.config.ts
 src/
 ```
 
+The zip may hold files and folders only. The service refuses a zip with a
+symbolic link in it with HTTP 400, because a link can point outside the build's
+folder. `zip -r` stores the file a link points to, so its zips are accepted.
+
 In both, the build writes `portals/` beside the folder it runs in, as the SEMOSS
 template's Vite config does (`outDir: "../portals"`), and the service returns
 that folder.
@@ -213,7 +217,7 @@ Output is extracted to `./dist-output/`.
 - **Runtime**: Node.js 24 on Alpine 3.25, ESM
 - **Framework**: Express 4
 - **Upload handling**: multer
-- **Zip extraction**: extract-zip
+- **Zip extraction**: yauzl reads the zip, `extractUpload` in `server.js` writes the files
 - **Zip creation**: archiver
 - **Package manager (client builds)**: pnpm 11.29.0, installed directly in the Docker image
 
@@ -223,5 +227,6 @@ locked in `npm-security/`, and the installed toolchain is checked during image
 builds. Corepack is removed. Uploaded projects use the image's pnpm version even
 when their `packageManager` field pins a different version.
 
-See [security update notes](SECURITY_UPDATES.md) for the dependency changes,
-validation results, and remaining scan requirements.
+The image is rebuilt every week and on every push to `main`, which brings in the
+newest Node.js 24 and Alpine 3.25 fixes. A running pod gets a new image when it
+restarts.

@@ -21,9 +21,12 @@ import express from 'express';
 import multer from 'multer';
 import { spawn } from 'child_process';
 import { randomUUID } from 'crypto';
+import { constants, createWriteStream } from 'fs';
 import { mkdir, rm, access, readdir, readFile, writeFile } from 'fs/promises';
 import { dirname, isAbsolute, join, relative, sep } from 'path';
-import extractZip from 'extract-zip';
+import { pipeline } from 'stream/promises';
+import { crc32 } from 'zlib';
+import yauzl from 'yauzl';
 import archiver from 'archiver';
 
 // Settings, read from environment variables with these defaults
@@ -112,6 +115,75 @@ async function pathExists(p) {
     return true;
   } catch {
     return false;
+  }
+}
+
+/**
+ * Unpacks an uploaded zip into a new, empty folder.
+ *
+ * Only files and folders are written. A symbolic link is refused: it could
+ * point outside the build's folder, and a later entry of the zip would then be
+ * written through it. yauzl refuses names that lead out of the folder, such as
+ * "../x" and "/etc/x", and entries larger than the size the zip states.
+ *
+ * @param {string} zipPath the uploaded zip
+ * @param {string} destDir folder to unpack into
+ * @returns {Promise<void>}
+ * @throws {Error} when the zip is damaged or holds something other than files
+ *   and folders. An error that has `syscall` set comes from the disk instead.
+ */
+async function extractUpload(zipPath, destDir) {
+  const zip = await yauzl.openPromise(zipPath);
+  // Leaving the loop, also through an error, closes the zip
+  for await (const entry of zip.eachEntry()) {
+    // Finder on macOS adds this folder with its own notes about each file
+    if (entry.fileName.startsWith('__MACOSX/')) continue;
+
+    // The upper 16 bits are the Unix file type and permissions. They are 0 in
+    // zips made without them, such as the ones SEMOSS sends.
+    const mode = entry.externalFileAttributes >>> 16;
+    const type = mode & constants.S_IFMT;
+    // A folder's name ends with "/". Some Windows tools set only the DOS
+    // folder flag, 0x10.
+    const isFolder =
+      entry.fileName.endsWith('/') ||
+      type === constants.S_IFDIR ||
+      (type === 0 && (entry.externalFileAttributes & 0x10) !== 0);
+    if (!isFolder && type !== 0 && type !== constants.S_IFREG) {
+      throw new Error(`"${entry.fileName}" is a symbolic link or special file; only files and folders are accepted`);
+    }
+
+    const path = join(destDir, entry.fileName);
+    try {
+      // A zip does not have to list a folder before the files in it
+      await mkdir(isFolder ? path : dirname(path), { recursive: true });
+      if (isFolder) continue;
+      let checksum = 0;
+      await pipeline(
+        await zip.openReadStreamPromise(entry),
+        // Passes the data on unchanged and adds it to the checksum
+        async function* (chunks) {
+          for await (const chunk of chunks) {
+            checksum = crc32(chunk, checksum);
+            yield chunk;
+          }
+        },
+        createWriteStream(path, {
+          // Fails when the path exists, so no entry replaces another
+          flags: 'wx',
+          // Scripts stay executable; no other permission is taken over
+          mode: mode & 0o111 ? 0o755 : 0o644,
+        })
+      );
+      if (checksum !== entry.crc32) {
+        throw new Error(`"${entry.fileName}" is damaged: its checksum does not match`);
+      }
+    } catch (err) {
+      if (err.code === 'EEXIST' || err.code === 'ENOTDIR') {
+        throw new Error(`"${entry.fileName}" is in the zip twice, or is both a file and a folder`);
+      }
+      throw err;
+    }
   }
 }
 
@@ -400,7 +472,8 @@ function runCommand(cmd, cwd, env) {
  *              writes it.
  *
  * The zip holds either a project root with client/package.json, or the client
- * folder's contents with package.json at the top.
+ * folder's contents with package.json at the top. It may hold files and
+ * folders only, no symbolic links.
  *
  * Response: application/zip (portals.zip) on success. On failure, JSON
  *   { "error": "Build exited with code 1", "logs": "...full build output..." }
@@ -443,8 +516,17 @@ app.post(
       await mkdir(homeDir, { recursive: true });
 
       // -- 1. Extract the zip ----------------------------------------------
-      await extractZip(req.file.path, { dir: subDir });
-      await rm(req.file.path, { force: true }).catch(() => {});
+      try {
+        await extractUpload(req.file.path, subDir);
+      } catch (err) {
+        // A disk error, such as a full disk, is not the upload's fault: it is
+        // answered with HTTP 500 below
+        if (err.syscall) throw err;
+        console.error('Upload refused:', err.message);
+        return res.status(400).json({ error: `The uploaded zip could not be unpacked: ${err.message}` });
+      } finally {
+        await rm(req.file.path, { force: true }).catch(() => {});
+      }
 
       // -- 2. Find the folder to build in ----------------------------------
       // A project root zip holds client/package.json; a zip of the client
