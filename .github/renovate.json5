@@ -76,7 +76,6 @@
       matchPackageNames: ["pnpm"],
       groupName: "pnpm",
       prBodyNotes: [
-        "SECURITY_UPDATES.md names the pnpm version too.",
         "The image build stops if this pnpm bundles a package below the versions in scripts/verify-toolchain.mjs.",
       ],
     },
@@ -84,12 +83,10 @@
       matchPackageNames: ["npm"],
       groupName: "npm",
       prBodyNotes: [
-        "SECURITY_UPDATES.md names the npm version too.",
         "The image build stops if this npm bundles a package below the versions in scripts/verify-toolchain.mjs.",
         "Check what this npm bundles. The replacement of a package in npm-security can go once npm brings a good version itself.",
       ],
     },
-
     {
       description: "server.js copies each project's overrides to the file where pnpm 11 reads them",
       matchPackageNames: ["pnpm"],

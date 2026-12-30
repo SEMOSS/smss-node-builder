@@ -5,6 +5,7 @@ FROM public.ecr.aws/docker/library/node:24-alpine3.25
 # (brace-expansion, http-cache-semantics, tar), so replace those modules using a
 # separately locked installation. pnpm gets tar 8 (it works with it). npm still
 # needs the tar 7 API, so it only gets the newest 7.x until upstream npm moves.
+# A replacement can go once npm or pnpm bundles a good version itself.
 COPY npm-security/package.json npm-security/package-lock.json /tmp/npm-security/
 COPY scripts/verify-toolchain.mjs /tmp/verify-toolchain.mjs
 RUN corepack disable \
@@ -36,6 +37,7 @@ ENV PNPM_CONFIG_DANGEROUSLY_ALLOW_ALL_BUILDS=true \
 
 # Install required system utilities. tini runs as process 1: it passes stop
 # signals on to the service and clears away processes that builds leave behind.
+# The OpenSSL versions are the lowest safe ones: without them the build stops.
 RUN apk upgrade --no-cache \
     && apk add --no-cache zip unzip bash tini \
         'openssl>=3.5.10-r0' 'libssl3>=3.5.10-r0' 'libcrypto3>=3.5.10-r0'
