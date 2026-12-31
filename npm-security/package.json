@@ -5,7 +5,7 @@
   "dependencies": {
     "brace-expansion": "5.0.12",
     "http-cache-semantics": "4.3.0",
-    "tar": "8.1.7",
+    "tar": "8.1.9",
     "tar7": "npm:tar@7.5.24"
   }
 }
